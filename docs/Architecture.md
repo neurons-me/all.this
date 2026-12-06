@@ -484,7 +484,7 @@ it runs before the exposure check and is reachable on the public domain.)
 | # | Finding | Evidence |
 |---|---|---|
 | M1 | `POST /claims` publishes email and phone through `/blockchain` | `claimSemantics.ts:19-20`, `memoryStore.ts:354-381` [V][R] |
-| M2 | Bulk reads with no identity: `POST /inspect` returns the whole kernel inspection; `GET /api/v1/sync?namespace=` returns any namespace's memories; `/claims/open` returns all memories | `explainHandler.ts:51-68`, `syncHandler.ts:290-307` [V][R] |
+| M2 | Bulk reads with no identity: `POST /inspect` returns the whole kernel inspection; `GET /api/v1/sync?namespace=` returns any namespace's memories. (Corrected 2026-12-04: `/claims/open` is **not** in this class. It returns a namespace's memories only after a verified, nonce-checked claim proof for that same namespace (`openNamespace`, `claim/records.ts:590-600`), the same handler as `/claims/signIn`.) Fixed locally 2026-12-04, not deployed: both answer only the monad's internal token, and `limit` is capped | `explainHandler.ts:51-68`, `syncHandler.ts:290-307` [V][R] |
 | M3 | Moved to **H7** | — |
 | M4 | `/me/claim` checks only the *format* of the declared `identityHash` and verifies the signature with the key the client supplied, so the signature binds that key to a *declared* identityHash; nothing shows that both come from one seed, and with today's seed-derived identityHash nothing can (§2.1). Its internal hand-off probably fails | `claim_identity.lua:151,206` [V][R] [I] |
 | M5 | `signedRequest` falls back to unsigned | `signedRequest.ts:254-257` [V][R] |
@@ -640,8 +640,8 @@ documentation work.
 2. Push and deploy `29e75bc3` (C2), `be840997` (H1) and the identity-anchor commits (H2), as **one new kit** built on
    the keys kit. The identity kit is stale.
 3. Claim the VM root `cleaker.me` (H4). Decide `/claims` (M1): remove the email/phone path, or make it secret.
-4. Fix the bulk reads (M2) in code: `/inspect`, `/api/v1/sync` (with a cap on `limit`, L6) and `/claims/open`
-   answer only to an authorized identity for its own namespace. Move the netget spawn (H7) behind the exposure gate
+4. Fix the bulk reads (M2) in code: `/inspect` and `/api/v1/sync` (with a cap on `limit`, L6) answer only to an
+   authorized caller. `/claims/open` already requires a claim proof for its own namespace (corrected 2026-12-04). Move the netget spawn (H7) behind the exposure gate
    and auth, and quote its `cwd`.
 
 **P0 closes when** the negative tests pass (each probe above is refused) **and** the corrected version is confirmed
