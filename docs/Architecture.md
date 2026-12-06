@@ -116,6 +116,29 @@ Paths are relative to `all.this/` unless they start with `/`. Repos: `me/` (this
      does not exist yet as a complete capability (§2.3).
    - **Relay vs proxy** is not defined precisely yet: what a relay may carry, and what makes it a proxy, needs its own
      definition before cross-host work (§6.3).
+8. **A namespace and its environment** (2026-12-03). The namespace *is* its `.me`: the meaning, the tree, the
+   identity (NRP Rule 1). That does not change when monads, hosts or routes change. cleaker, netget and the monads
+   form its **environment**: what makes that meaning verifiable, reachable and operable.
+
+   | Piece | What it gives the namespace | Without it |
+   |---|---|---|
+   | **monads** | It **runs**: they compute its operations; the sum of their views is the real state | Nobody answers |
+   | **netget** | It is **reachable by name**: each operation goes to the monad that should answer | It works only if you already know the exact address |
+   | **cleaker** | It is **verifiable**: a third party can check that this name belongs to this key, and that this monad is yours | It works, but nobody else can trust that it is yours |
+
+   - The pieces are not all-or-nothing; **each adds a property**. A `.me` with one monad on your localhost is
+     already a working namespace; it lacks only being verifiable and reachable by name for others.
+   - Seen from outside, a namespace is a set of operations (read, write, claim, route). Each operation is valid only
+     if it passes three checks, in this order:
+     1. **Is it authorized?** cleaker's job: claims that a third party can verify.
+     2. **Did it reach the right monad?** netget's job: the subtractive synthesis of §1.1, with authority as its
+        first subtraction.
+     3. **Was it computed correctly?** The monads' job.
+   - **Today check 1 exists only inside each monad**, for that monad itself: a monad stores the namespace claims it
+     received and requires the owner's signature for writes to a claimed namespace (§2.3). What is missing is (a) a
+     claim that binds a monad's key to a namespace (surface claims, gap #1), (b) a verifier a third party can
+     consult (the notary, §6.2), and (c) netget using it (§6.3). That is why check 2 today compares strings that
+     each monad declares about itself.
 
 ---
 
