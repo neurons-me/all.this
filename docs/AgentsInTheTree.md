@@ -95,6 +95,36 @@ not typed by the model.
 phrase or envelope recovers all of them. For "my agents" the owner holds the recovery material. Losing an executor
 key is recoverable by design: revoke the grant, issue a new key, grant again.
 
+## 3a. Custody: secrets live on devices you control
+
+The secret (or the random root) lives only on **devices the person controls and can reach on the network**: their
+phone, their computer, a Raspberry Pi — each one a monad of theirs. A page never receives the secret: it asks a
+device for a signature or a proof, the device shows exactly what it would sign, the person approves, and the page
+gets only the result. This is GUI `Agent-Protocol.md` (2026-11-12, proposal) with the custodian moved from the
+`cleaker.me` origin to the person's own devices.
+
+Why this, and not a per-root key alone: the derivation is public, so whoever captures the secret can compute the key
+for **every** root, root in the derivation or not. A per-root key only stops claims from being linked across roots.
+What stops capture is **where the secret is typed**: only on a trusted client (the person's device, their own GUI
+origin), never on a page served by another root's operator.
+
+- **One child key per root.** The device derives a child key for each root and gives each root only that root's
+  proof. A malicious root loses only itself; claims on different roots are unlinkable unless the person signs a
+  statement that links them. (Derivation: open, see `EncryptionKeyCertificates.md` §4.)
+- **The device set is an audience formula.** Day to day, any one device answers: `phone OR laptop OR pi`. For
+  something grave (recover or rotate the root), two together: `phone AND pi`. Losing a device means revoking its
+  key, not losing the identity. The same algebra (`audience.ts`) decides who can open; the same shape decides who
+  must sign.
+- **Agents run there too.** The executor that holds an agent's keys and applies AgentRules.md R1–R5 runs on the
+  person's Pi or computer, not on someone else's server, so nobody else has to be trusted to respect the audiences.
+- **Encryption keys are per device.** Each device has its own P-256 key, certified by the person's child key for
+  that root (step 3, `EncryptionKeyCertificates.md`). "Sealed for jabellae" means sealed for the OR of jabellae's
+  currently certified devices.
+
+Limits: if no device answers, nothing can be signed — so one always-on device, and a recovery path that does not
+need the network (phrase, or `AND` of two devices). A device compromised while unlocked signs whatever the attacker
+asks until it is revoked; showing exactly what is signed, and fast revocation, are the defence.
+
 ## 4. Reading = audiences
 
 - An agent opens exactly what is sealed for an audience it is in. Everything else reaches it as the disclosure
@@ -218,7 +248,9 @@ window wholesale.
 2. Write down precisely the rules: coalition implication (`implies()`), session context label, policy combination,
    declassification by every source, execution record. *Done: [AgentRules.md](AgentRules.md) (R1–R5), checked
    against real seal/open by `agent-rules.check.mjs`.*
-3. The authenticated link between executor/identity and its encryption key (the certificate, §3).
+3. The authenticated link between executor/identity and its encryption key: per-device certificates signed by
+   the root's child key (§3a, `EncryptionKeyCertificates.md`). *Designed: [EncryptionKeyCertificates.md](EncryptionKeyCertificates.md), checked
+   against real seal/open; the child-key derivation needs `.me`.*
 4. Connect grants to ordinary writes (§5), keeping evidence of the real actor.
 5. One complete walk in `dev-env`: sealed input → authorized context → output correctly sealed → read and explained.
 6. Then bind `groups.<id>` revisions to audience epochs.
