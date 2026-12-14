@@ -25,7 +25,10 @@ const ALL_THIS = path.resolve(HERE, '..');
 const NETGET = path.join(ALL_THIS, 'modules/netget/Typescript');
 const ROOT = process.env.DEV_ENV_ROOT || 'localhost';
 const BASE = path.join(os.homedir(), '.get', 'dev', ROOT);
-const PORTS = { front: 7400, monad: 7401, page: 7403 };
+// A second, separate instance (another root, other ports) for work that must not restart the shared one:
+//   DEV_ENV_ROOT=rig.localhost DEV_ENV_PORT=7410 dev-env start   -> front :7410, monad :7411, panel vite :7413
+const PORT0 = Number(process.env.DEV_ENV_PORT || 7400);
+const PORTS = { front: PORT0, monad: PORT0 + 1, page: PORT0 + 3 };
 const STATE = path.join(BASE, 'state.json');
 const LOG = path.join(BASE, 'dev-env.log');
 
