@@ -41,7 +41,15 @@ all.this/dev-env/dev-env as claude write notes.hello '"hi"'
 all.this/dev-env/dev-env as grok read agent
 all.this/dev-env/dev-env log claude.localhost 10
 all.this/dev-env/dev-env explain claude.localhost notes.hello
+
+# agents under the owner (an executor key, no claim; docs/AgentsInTheTree.md §3 form 2, §5)
+all.this/dev-env/dev-env grant claude agents.claude          # devowner grants claude's executor key that node
+all.this/dev-env/dev-env as claude under agents.claude.notes.hi '"hi"'   # signed by the executor, in devowner's tree
+all.this/dev-env/dev-env revoke claude
 ```
+
+The executor key is created on first use in `creds/<agent>.executor.json` (0600). `log devowner.localhost` shows
+those writes as `signed by claude (executor) under nodeGrants.claude`.
 
 The panel: the `netget-dev-env` entry of `.claude/launch.json` (vite on :7403), then open `http://localhost:7400`
 (not :7403: the page must be served through the front, as nginx would). Sign in with "name & secret".

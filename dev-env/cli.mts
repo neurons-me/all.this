@@ -7,6 +7,10 @@
 //   as <agent> read <expr>      read a path of the agent's node
 //   explain <namespace> <expr>  what the kernel says about a value: its value and what it derives from
 //   log <namespace> [n]         the last n writes of a namespace: signed and verified, or no signature kept
+//   grant <agent> <nodePath>    devowner grants the agent's executor key writes under devowner.<root> <nodePath>
+//   revoke <agent>              devowner revokes that grant
+//   as <agent> under <expr> <json>   the agent writes in devowner's tree with its executor key, under its grant
+//                               (monad claim/writeGrants.ts; the executor key lives in creds/<agent>.executor.json)
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -93,10 +97,73 @@ async function as(agent: string, op: string, expr: string, json?: string) {
     const r = await signedTreeWrite(st.monad, s, expr, JSON.parse(json));
     console.log(JSON.stringify({ ok: r.ok, status: r.status, namespace: c.namespace, expression: expr }));
     if (!r.ok) process.exitCode = 1;
+  } else if (op === 'under') {
+    return under(agent, expr, json);
   } else if (op === 'read') {
     const res = await fetch(`${st.monad}/${expr.split('.').join('/')}`, { headers: { 'x-forwarded-host': c.namespace, accept: 'application/json' } });
     console.log(res.status, await res.text());
   } else throw new Error(`unknown op ${op}`);
+}
+
+const stable = (v: unknown): string => v === null || typeof v !== 'object' ? JSON.stringify(v)
+  : Array.isArray(v) ? `[${v.map(stable).join(',')}]`
+  : `{${Object.keys(v as object).sort().map((k) => `${JSON.stringify(k)}:${stable((v as any)[k])}`).join(',')}}`;
+
+/** The agent's executor key (form 2 of docs/AgentsInTheTree.md §3): its own Ed25519 key, no claim. Created once. */
+async function executorKey(agent: string) {
+  const crypto = await import('node:crypto');
+  const file = path.join(BASE, 'creds', `${agent}.executor.json`);
+  if (!fs.existsSync(path.join(BASE, 'creds', `${agent}.json`))) throw new Error(`no agent "${agent}" in this environment`);
+  if (!fs.existsSync(file)) {
+    const { privateKey } = crypto.generateKeyPairSync('ed25519');
+    fs.writeFileSync(file, JSON.stringify({ agent, privateKey: privateKey.export({ format: 'pem', type: 'pkcs8' }) }), { mode: 0o600 });
+  }
+  const privateKey = crypto.createPrivateKey(JSON.parse(fs.readFileSync(file, 'utf8')).privateKey);
+  const raw = (crypto.createPublicKey(privateKey).export({ format: 'jwk' }) as { x: string }).x;
+  return { raw, sign: async (m: string) => crypto.sign(null, Buffer.from(m), privateKey).toString('base64') };
+}
+
+async function ownerWrite(expr: string, value: unknown) {
+  const st = readState();
+  if (!st || !alive(st.pid)) throw new Error('not running');
+  const c = JSON.parse(fs.readFileSync(path.join(BASE, 'creds', 'devowner.json'), 'utf8'));
+  const { ownerSigner, signedTreeWrite } = await import(pathToFileURL(path.join(NETGET, 'src/runtime/signedTreeWrite.ts')).href);
+  const r = await signedTreeWrite(st.monad, await ownerSigner(c.username, c.password, c.namespace), expr, value);
+  console.log(JSON.stringify({ ok: r.ok, status: r.status, namespace: c.namespace, expression: expr, ...(r.ok ? {} : { body: r.body }) }));
+  if (!r.ok) process.exitCode = 1;
+}
+
+async function grant(agent: string, nodePath: string, revoke = false) {
+  if (!agent || nodePath === undefined) throw new Error('usage: grant <agent> <nodePath>');
+  const key = await executorKey(agent);
+  const record: Record<string, unknown> = { executorPublicKey: key.raw, nodePath, operations: ['write'], label: agent };
+  if (revoke) {
+    const st = readState();
+    const owner = JSON.parse(fs.readFileSync(path.join(BASE, 'creds', 'devowner.json'), 'utf8'));
+    const res = await fetch(`${st.monad}/nodeGrants/${agent}`, { headers: { 'x-forwarded-host': owner.namespace, accept: 'application/json' } });
+    const current = (await res.json().catch(() => null))?.target?.value;
+    if (!current) throw new Error(`no grant for ${agent}`);
+    Object.assign(record, current, { revokedAt: Date.now() });
+  }
+  await ownerWrite(`nodeGrants.${agent}`, record);
+}
+
+async function under(agent: string, expr: string, json?: string) {
+  if (json === undefined) throw new Error('under needs a JSON value');
+  const st = readState();
+  if (!st || !alive(st.pid)) throw new Error('not running');
+  const namespace = JSON.parse(fs.readFileSync(path.join(BASE, 'creds', 'devowner.json'), 'utf8')).namespace;
+  const key = await executorKey(agent);
+  const head = await (await fetch(`${st.monad}/api/v1/write-head?namespace=${encodeURIComponent(namespace)}`)).json();
+  const fields = { operation: 'write', expression: expr, value: JSON.parse(json), namespace, expectedHeadHash: head.expectedHeadHash, grantId: agent };
+  const signedPayload = stable(fields);
+  const res = await fetch(`${st.monad}/`, {
+    method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json', 'x-forwarded-host': namespace },
+    body: JSON.stringify({ ...fields, signedPayload, signature: await key.sign(signedPayload) }),
+  });
+  const body: any = await res.json().catch(() => null);
+  console.log(JSON.stringify({ ok: res.ok, status: res.status, namespace, expression: expr, ...(res.ok ? {} : { error: body?.error }) }));
+  if (!res.ok) process.exitCode = 1;
 }
 
 async function explain(namespace: string, expr: string) {
@@ -120,11 +187,17 @@ async function log(namespace: string, n = '10') {
     const u = (body.users || []).find((x: any) => x.username === c.username);
     if (u) names.set(u.identityHash, c.namespace);
   }
+  const crypto = await import('node:crypto');
+  for (const f of fs.readdirSync(path.join(BASE, 'creds')).filter((x) => x.endsWith('.executor.json'))) {
+    const e = JSON.parse(fs.readFileSync(path.join(BASE, 'creds', f), 'utf8'));
+    const raw = (crypto.createPublicKey(crypto.createPrivateKey(e.privateKey)).export({ format: 'jwk' }) as { x: string }).x;
+    names.set(`executor:${crypto.createHash('sha256').update(raw).digest('base64url').slice(0, 22)}`, `${e.agent} (executor)`);
+  }
   for (const b of body.blocks || []) {
     const name = names.get(b.authorIdentityHash) || (b.authorIdentityHash ? `${String(b.authorIdentityHash).slice(0, 12)}…` : 'nobody');
     // signed: the write's own signature was kept and re-verifies. Otherwise the monad only names today's claim holder.
     const who = b.attribution === 'signed'
-      ? `signed by ${name}${b.signedBy?.verified ? '' : ` (DOES NOT VERIFY: ${b.signedBy?.reason})`}`
+      ? `signed by ${name}${b.signedBy?.grant ? ` under ${b.signedBy.grant}` : ''}${b.signedBy?.verified ? '' : ` (DOES NOT VERIFY: ${b.signedBy?.reason})`}`
       : `no signature kept (claim now: ${name})`;
     console.log(`${new Date(b.timestamp).toISOString()}  ${b.namespace}  ${b.path}  ${who}  = ${JSON.stringify(b.value).slice(0, 80)}`);
   }
@@ -136,6 +209,8 @@ const run: Record<string, () => unknown> = {
   as: () => as(rest[0], rest[1], rest[2], rest[3]),
   explain: () => explain(rest[0], rest[1]),
   log: () => log(rest[0], rest[1]),
+  grant: () => grant(rest[0], rest[1]),
+  revoke: () => grant(rest[0], '', true),
 };
-if (!run[cmd]) { console.log('usage: dev-env start|stop|status|reset|as <agent> write <expr> <json>|as <agent> read <expr>|explain <namespace> <expr>|log <namespace> [n]'); process.exit(2); }
+if (!run[cmd]) { console.log('usage: dev-env start|stop|status|reset|as <agent> write <expr> <json>|as <agent> read <expr>|as <agent> under <expr> <json>|grant <agent> <nodePath>|revoke <agent>|explain <namespace> <expr>|log <namespace> [n]'); process.exit(2); }
 Promise.resolve(run[cmd]()).catch((e) => { console.error(String(e?.message || e)); process.exit(1); });

@@ -251,7 +251,10 @@ window wholesale.
 3. The authenticated link between executor/identity and its encryption key: per-device certificates signed by
    the root's child key (§3a, `EncryptionKeyCertificates.md`). *Designed: [EncryptionKeyCertificates.md](EncryptionKeyCertificates.md), checked
    against real seal/open; the child-key derivation needs `.me`.*
-4. Connect grants to ordinary writes (§5), keeping evidence of the real actor.
+4. Connect grants to ordinary writes (§5), keeping evidence of the real actor. *Done in monad (uncommitted): `claim/writeGrants.ts` — a grant is
+   an owner-signed record at `nodeGrants.<id>`; an executor signs POST / writes with `grantId`; evidence keeps the
+   executor key and the grant; `nodeGrants.*`, `keys.*`, `keychain.*` are never granted. `/api/v1/commit` does not
+   take grants yet.*
 5. One complete walk in `dev-env`: sealed input → authorized context → output correctly sealed → read and explained.
 6. Then bind `groups.<id>` revisions to audience epochs.
 
