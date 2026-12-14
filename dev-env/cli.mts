@@ -6,7 +6,7 @@
 //   as <agent> write <expr> <json>   write in the agent's own node, signed with the agent's key
 //   as <agent> read <expr>      read a path of the agent's node
 //   explain <namespace> <expr>  what the kernel says about a value: its value and what it derives from
-//   log <namespace> [n]         the last n writes of a namespace and who signed each (the ledger's author)
+//   log <namespace> [n]         the last n writes of a namespace: signed and verified, or no signature kept
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -121,8 +121,12 @@ async function log(namespace: string, n = '10') {
     if (u) names.set(u.identityHash, c.namespace);
   }
   for (const b of body.blocks || []) {
-    const who = names.get(b.authorIdentityHash) || (b.authorIdentityHash ? `${String(b.authorIdentityHash).slice(0, 12)}…` : 'unsigned');
-    console.log(`${new Date(b.timestamp).toISOString()}  ${b.namespace}  ${b.path}  by ${who}  = ${JSON.stringify(b.value).slice(0, 80)}`);
+    const name = names.get(b.authorIdentityHash) || (b.authorIdentityHash ? `${String(b.authorIdentityHash).slice(0, 12)}…` : 'nobody');
+    // signed: the write's own signature was kept and re-verifies. Otherwise the monad only names today's claim holder.
+    const who = b.attribution === 'signed'
+      ? `signed by ${name}${b.signedBy?.verified ? '' : ` (DOES NOT VERIFY: ${b.signedBy?.reason})`}`
+      : `no signature kept (claim now: ${name})`;
+    console.log(`${new Date(b.timestamp).toISOString()}  ${b.namespace}  ${b.path}  ${who}  = ${JSON.stringify(b.value).slice(0, 80)}`);
   }
 }
 

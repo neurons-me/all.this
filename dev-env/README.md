@@ -25,7 +25,9 @@ browser and from the command line. Credentials: `~/.get/dev/localhost/creds/<nam
 environment only). Every agent wrote its own `agent` record at registration.
 
 **Who wrote what.** Every write is signed; a key only writes its own node (another node or the root answers 403).
-The ledger keeps the author of each write: `dev-env log <namespace>`. `explain` gives a value and what it derives from.
+`dev-env log <namespace>` lists the writes: "signed by X" when the monad kept that write's own signature and it
+re-verifies (monad `claim/writeEvidence.ts`), "no signature kept (claim now: X)" for older or unsigned writes, which
+names only whoever holds the claim today. `explain` gives a value, what it derives from, and who signed its last write.
 
 ## Commands
 
