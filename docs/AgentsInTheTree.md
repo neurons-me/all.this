@@ -149,6 +149,8 @@ Two limits, stated plainly:
 
 ## 7. What agents produce — the sealing rule
 
+Precise form: [AgentRules.md](AgentRules.md) R1–R5.
+
 Stated on **coalitions that can open**, not on member lists:
 
 > Every set of keys that can open the output must also be able to open every protected input it used.
@@ -214,7 +216,8 @@ window wholesale.
    signed writes, uncommitted; other write paths (keychain, gateway authority, claim projections) keep none yet.* In parallel with 2,
    since it depends on no open decision. Disposable infra only.
 2. Write down precisely the rules: coalition implication (`implies()`), session context label, policy combination,
-   declassification by every source, execution record.
+   declassification by every source, execution record. *Done: [AgentRules.md](AgentRules.md) (R1–R5), checked
+   against real seal/open by `agent-rules.check.mjs`.*
 3. The authenticated link between executor/identity and its encryption key (the certificate, §3).
 4. Connect grants to ordinary writes (§5), keeping evidence of the real actor.
 5. One complete walk in `dev-env`: sealed input → authorized context → output correctly sealed → read and explained.
