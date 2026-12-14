@@ -111,11 +111,50 @@ const { startDisposableOpenResty } = await import(pathToFileURL(path.join(NETGET
 const ng = await startDisposableOpenResty({ backendPort: PORTS.monad, luaRoot: path.join(NETGET, 'src/modules/NetGetX/OpenResty/lua') });
 const nginx = new URL(ng.origin);
 
+// ── apps from the tree (netget docs/AppsInTheTree.md): <name>.<root>:<front> serves a file app's live release ───────
+const { readAppTree, releaseFolder, sitesDir } = await import(pathToFileURL(path.join(NETGET, 'src/runtime/appTree.ts')).href);
+const { readFromMonad } = await import(pathToFileURL(path.join(NETGET, 'src/kernel/monadHttpClient.ts')).href);
+const SITES = sitesDir(P.data);
+const TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2', '.woff': 'font/woff', '.txt': 'text/plain; charset=utf-8', '.xml': 'application/xml', '.mp4': 'video/mp4', '.webm': 'video/webm',
+};
+async function appFor(host: string) {
+  const name = host.replace(/:\d+$/, '').toLowerCase().replace(new RegExp(`\\.${ROOT.replace(/\./g, '\\.')}$`), '');
+  if (!name || name === host.replace(/:\d+$/, '').toLowerCase()) return null;
+  const view = await readAppTree(ROOT, async (ns: string, p: string) => (await readFromMonad(origin, ns, p)).value);
+  return view.served.find((a: any) => a.name === name) ?? null;
+}
+/** Serves a file inside `folder` (never outside it); a path with no file falls back to index.html (single-page apps). */
+function serveFolder(folder: string, url: string, res: http.ServerResponse) {
+  const clean = decodeURIComponent(url.split('?')[0]);
+  let file = path.resolve(folder, '.' + clean);
+  if (file !== folder && !file.startsWith(folder + path.sep)) { res.writeHead(403); res.end(); return; }
+  if (fs.existsSync(file) && fs.statSync(file).isDirectory()) file = path.join(file, 'index.html');
+  if (!fs.existsSync(file)) file = path.join(folder, 'index.html');
+  res.writeHead(200, { 'content-type': TYPES[path.extname(file).toLowerCase()] ?? 'application/octet-stream' });
+  fs.createReadStream(file).pipe(res);
+}
+
 // ── the front: what nginx does in front of the gateway ──────────────────────────────────────────────────────────────
 const PAGE = /^\/(@vite|@fs|@id|@react-refresh|node_modules|src)\//;
 const ASSET = /\.(css|js|mjs|jsx|ts|tsx|woff2?|svg|png|jpe?g|ico|map)$/;
-const front = http.createServer((req, res) => {
+const front = http.createServer(async (req, res) => {
   const url = String(req.url || '/');
+  // An app host (<name>.<root>) is answered from the tree, before anything else.
+  try {
+    const app = await appFor(String(req.headers.host || ''));
+    if (app) {
+      const folder = releaseFolder(app, SITES);
+      if (folder) return serveFolder(folder, url, res);
+      res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+      res.end(app.release ? `dev-env: app ${app.name} names release ${app.release}, which is not under ${SITES}/${app.name}` : `dev-env: app ${app.name} is a ${app.entry} app (a process), not served from files here`);
+      return;
+    }
+  } catch (e) {
+    res.writeHead(502, { 'content-type': 'text/plain' }); res.end(`dev-env: could not read the apps from the tree: ${e instanceof Error ? e.message : e}`); return;
+  }
   if (url === '/me/gateway') { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ hostname: ROOT })); return; }
   const isPage = req.method === 'GET' && (String(req.headers.accept || '').includes('text/html') || PAGE.test(url) || url.startsWith('/@react-refresh') || ASSET.test(url.split('?')[0]));
   const dest = isPage ? { hostname: '127.0.0.1', port: String(PORTS.page) } : url.startsWith('/check-auth') ? nginx : { hostname: '127.0.0.1', port: String(PORTS.monad) };

@@ -48,6 +48,15 @@ all.this/dev-env/dev-env as claude under agents.claude.notes.hi '"hi"'   # signe
 all.this/dev-env/dev-env revoke claude
 ```
 
+Apps in the tree (netget `docs/AppsInTheTree.md`): the root's `netget.apps.<name>` says which release is live; the
+front serves `http://<name>.localhost:7400` from `netget-data/sites/<name>/<release>`.
+
+```bash
+all.this/dev-env/dev-env app publish neurons.me ~/agent-tools/neurons-gui-welcome/dist "neurons.me"   # copy as a new release, make it live
+all.this/dev-env/dev-env apps                                   # what the tree declares, what is live, where
+all.this/dev-env/dev-env app release neurons.me <release>       # an earlier release live again (one write)
+```
+
 The executor key is created on first use in `creds/<agent>.executor.json` (0600). `log devowner.localhost` shows
 those writes as `signed by claude (executor) under nodeGrants.claude`.
 
