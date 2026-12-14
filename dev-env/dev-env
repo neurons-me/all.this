@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# The shared local dev environment. See README.md.
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$HERE/../modules/netget/Typescript" || exit 1
+exec node --import tsx --import "$HERE/me-loader.mjs" "$HERE/cli.mts" "$@"
