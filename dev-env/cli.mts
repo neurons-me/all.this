@@ -11,9 +11,13 @@
 //   revoke <agent>              devowner revokes that grant
 //   as <agent> under <expr> <json>   the agent writes in devowner's tree with its executor key, under its grant
 //                               (monad claim/writeGrants.ts; the executor key lives in creds/<agent>.executor.json)
-//   app publish <name> <dir> [title]   copy a built site as a new release and make it live (root's netget.apps, signed)
-//   app release <name> <release>       make an earlier release live again (a rollback is one write)
-//   apps                        the apps the tree declares, what is live, and where each is served
+//   app publish <name> <dir> [title] [--as <agent>] [--inherit]
+//                               copy a built site as a new release and make it live, signed. Without --as: the root's
+//                               app (netget.apps of the root, devowner's key), served at <root>/apps/<name>/; --inherit
+//                               lets the root's users see it. With --as: the agent's own app (its node's netget.apps,
+//                               its key), served at <agent>.<root>/apps/<name>/
+//   app release <name> <release> [--as <agent>]   make an earlier release live again (a rollback is one write)
+//   apps [--as <agent>]         the root's apps, or what that agent sees (own + inherited), and where each is served
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -175,67 +179,108 @@ async function under(agent: string, expr: string, json?: string) {
 async function netgetModule(rel: string) { return import(pathToFileURL(path.join(NETGET, rel)).href); }
 const sitesOf = async () => (await netgetModule('src/runtime/appTree.ts')).sitesDir(path.join(BASE, 'netget-data'));
 
-/** Copies <dir> (a built site with index.html) to sites/<name>/<release> and writes the root's declaration. */
-async function appPublish(name: string, dir: string, title?: string) {
+/** `--as <agent>` and `--inherit` out of the arguments; the rest stays positional. */
+function appFlags(args: string[]) {
+  const out = { as: null as string | null, inherit: false, positional: [] as string[] };
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--as') { out.as = args[++i] ?? null; if (!out.as) throw new Error('--as needs an agent'); }
+    else if (args[i] === '--inherit') out.inherit = true;
+    else if (args[i] !== undefined) out.positional.push(args[i]);
+  }
+  return out;
+}
+
+/** Whose app: the root's (devowner's key on the root) or an agent's own node (the agent's key). */
+function appOwner(agent: string | null) {
+  const st = readState();
+  if (!st || !alive(st.pid)) throw new Error('not running');
+  const credsFile = path.join(BASE, 'creds', `${agent ?? 'devowner'}.json`);
+  if (!fs.existsSync(credsFile)) throw new Error(`no agent ${agent} in this environment`);
+  const c = JSON.parse(fs.readFileSync(credsFile, 'utf8'));
+  return { st, creds: c, namespace: agent ? String(c.namespace) : String(st.root), isRoot: agent === null };
+}
+
+/** Where the owner's releases are: the root's at sites/<name>, anyone else's at sites/@<owner>/<name> (appTree.ts). */
+async function ownerSites(o: { namespace: string; isRoot: boolean }) {
+  const { ownerSitesDir } = await netgetModule('src/runtime/appTree.ts');
+  const dir = ownerSitesDir(o.isRoot ? null : o.namespace, await sitesOf());
+  if (!dir) throw new Error(`not an owner: ${o.namespace}`);
+  return dir;
+}
+
+/** Copies <dir> (a built site with index.html) as a new release of the owner and writes the owner's declaration. */
+async function appPublish(args: string[]) {
+  const { as, inherit, positional: [name, dir, title] } = appFlags(args);
+  if (inherit && as) throw new Error('--inherit is the root\'s: a user passes nothing down');
   const crypto = await import('node:crypto');
   const { escapeAppKey, checkAppRecord } = await netgetModule('src/runtime/appTree.ts');
+  const o = appOwner(as);
   const src = path.resolve(dir || '');
   if (!fs.existsSync(path.join(src, 'index.html'))) throw new Error(`${src} has no index.html: publish a built folder`);
   const hash = crypto.createHash('sha256');
   const walk = (d: string) => { for (const f of fs.readdirSync(d).sort()) { const p = path.join(d, f); if (fs.statSync(p).isDirectory()) walk(p); else hash.update(path.relative(src, p)).update(fs.readFileSync(p)); } };
   walk(src);
   const release = `r${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${hash.digest('hex').slice(0, 8)}`;
-  const current = await readApp(name);
-  const record = { entry: 'static', release, ...(title ? { title } : current?.title ? { title: current.title } : {}) };
+  const current = await readApp(o.namespace, name);
+  const record = {
+    entry: 'static', release,
+    ...(title ? { title } : current?.title ? { title: current.title } : {}),
+    ...(inherit || (o.isRoot && current?.inherit === true) ? { inherit: true } : {}),
+  };
   const checked = checkAppRecord(name, record);
   if (!checked.ok) throw new Error(checked.detail);
-  const dest = path.join(await sitesOf(), name, release);
+  const dest = path.join(await ownerSites(o), name, release);
   if (!fs.existsSync(dest)) { fs.mkdirSync(path.dirname(dest), { recursive: true }); fs.cpSync(src, dest, { recursive: true }); }
   console.log(`release ${release}: ${dest}`);
-  await ownerWriteRoot(`netget.apps.${escapeAppKey(name)}`, record);
+  await appOwnerWrite(o, `netget.apps.${escapeAppKey(name)}`, record);
+  const port = new URL(o.st.front).port;
+  console.log(`served at http://${o.namespace}:${port}/apps/${name}/`);
 }
 
-async function appRelease(name: string, release: string) {
+async function appRelease(args: string[]) {
+  const { as, positional: [name, release] } = appFlags(args);
   const { escapeAppKey } = await netgetModule('src/runtime/appTree.ts');
-  const current = await readApp(name);
-  if (!current) throw new Error(`no app ${name} in the tree`);
-  if (!fs.existsSync(path.join(await sitesOf(), name, release, 'index.html'))) throw new Error(`release ${release} of ${name} is not on this machine`);
-  await ownerWriteRoot(`netget.apps.${escapeAppKey(name)}`, { ...current, release });
+  const o = appOwner(as);
+  const current = await readApp(o.namespace, name);
+  if (!current) throw new Error(`no app ${name} in ${o.namespace}`);
+  if (!fs.existsSync(path.join(await ownerSites(o), name, release, 'index.html'))) throw new Error(`release ${release} of ${name} is not on this machine`);
+  await appOwnerWrite(o, `netget.apps.${escapeAppKey(name)}`, { ...current, release });
 }
 
-async function readApp(name: string) {
+async function readApp(namespace: string, name: string) {
   const st = readState();
   const { escapeAppKey } = await netgetModule('src/runtime/appTree.ts');
-  const res = await fetch(`${st.monad}/netget/apps/${escapeAppKey(name)}`, { headers: { 'x-forwarded-host': st.root, accept: 'application/json' } });
+  const res = await fetch(`${st.monad}/netget/apps/${escapeAppKey(name)}`, { headers: { 'x-forwarded-host': namespace, accept: 'application/json' } });
   return res.ok ? (await res.json())?.target?.value ?? null : null;
 }
 
-/** devowner holds the root's claim here: the root's own netget.apps are its writes. */
-async function ownerWriteRoot(expr: string, value: unknown) {
-  const st = readState();
-  if (!st || !alive(st.pid)) throw new Error('not running');
-  const c = JSON.parse(fs.readFileSync(path.join(BASE, 'creds', 'devowner.json'), 'utf8'));
+/** A write in the owner's own tree with the owner's own key: devowner holds the root's claim, an agent its node's. */
+async function appOwnerWrite(o: ReturnType<typeof appOwner>, expr: string, value: unknown) {
   const { ownerSigner, signedTreeWrite } = await netgetModule('src/runtime/signedTreeWrite.ts');
-  const r = await signedTreeWrite(st.monad, await ownerSigner(c.username, c.password, st.root), expr, value);
-  console.log(JSON.stringify({ ok: r.ok, status: r.status, namespace: st.root, expression: expr, ...(r.ok ? {} : { body: r.body }) }));
+  const r = await signedTreeWrite(o.st.monad, await ownerSigner(o.creds.username, o.creds.password, o.namespace), expr, value);
+  console.log(JSON.stringify({ ok: r.ok, status: r.status, namespace: o.namespace, expression: expr, ...(r.ok ? {} : { body: r.body }) }));
   if (!r.ok) process.exitCode = 1;
 }
 
-async function apps() {
-  const st = readState();
-  if (!st || !alive(st.pid)) throw new Error('not running');
-  const { readAppTree, releaseFolder } = await netgetModule('src/runtime/appTree.ts');
+async function apps(args: string[]) {
+  const { as } = appFlags(args);
+  const o = appOwner(as);
+  const { readAppTree, readUserApps, releaseFolder } = await netgetModule('src/runtime/appTree.ts');
   const { readFromMonad } = await netgetModule('src/kernel/monadHttpClient.ts');
-  const view = await readAppTree(st.root, async (ns: string, p: string) => (await readFromMonad(st.monad, ns, p)).value);
+  const read = async (ns: string, p: string) => (await readFromMonad(o.st.monad, ns, p)).value;
+  const rootView = await readAppTree(o.st.root, read);
+  const view = o.isRoot ? rootView : await readUserApps(o.st.root, String(o.namespace).slice(0, -(o.st.root.length + 1)), read, rootView);
   const sites = await sitesOf();
-  const port = new URL(st.front).port;
+  const port = new URL(o.st.front).port;
+  console.log(`apps seen by ${o.namespace}`);
   for (const a of view.served) {
     const folder = releaseFolder(a, sites);
-    const where = folder ? `http://${a.name}.${st.root}:${port}` : a.release ? `release ${a.release} not on this machine` : 'a process app (netget attach)';
-    console.log(`${a.name.padEnd(20)} ${a.entry.padEnd(7)} ${(a.release ?? '-').padEnd(20)} ${a.source}:${a.owner}  ${where}`);
+    const at = a.source === 'node' ? 'a node app: reached by a domain pointing at app:' + a.name : `http://${o.namespace}:${port}/apps/${a.name}/`;
+    const where = folder ? at : a.release ? `release ${a.release} not on this machine` : 'a process app (netget attach)';
+    console.log(`${a.name.padEnd(20)} ${a.entry.padEnd(7)} ${(a.release ?? '-').padEnd(20)} ${a.source}:${a.owner}${(a as any).inherit ? ' (inherit)' : ''}  ${where}`);
   }
-  for (const n of view.notServed) console.log(`${n.name.padEnd(20)} not served: ${n.reason}${n.detail ? ` (${n.detail})` : ''}`);
-  if (!view.served.length && !view.notServed.length) console.log('no apps in the tree yet: dev-env app publish <name> <dir>');
+  for (const n of view.notServed) console.log(`${n.name.padEnd(20)} not served: ${n.reason}${n.detail ? ` (${n.detail})` : ''}  [${n.owner ?? '-'}]`);
+  if (!view.served.length && !view.notServed.length) console.log('no apps yet: dev-env app publish <name> <dir> [--as <agent>]');
 }
 
 async function explain(namespace: string, expr: string) {
@@ -284,8 +329,8 @@ const run: Record<string, () => unknown> = {
   explain: () => explain(rest[0], rest[1]),
   log: () => log(rest[0], rest[1]),
   grant: () => grant(rest[0], rest[1]),
-  app: () => rest[0] === 'publish' ? appPublish(rest[1], rest[2], rest[3]) : rest[0] === 'release' ? appRelease(rest[1], rest[2]) : Promise.reject(new Error('usage: app publish <name> <dir> [title] | app release <name> <release>')),
-  apps: () => apps(),
+  app: () => rest[0] === 'publish' ? appPublish(rest.slice(1)) : rest[0] === 'release' ? appRelease(rest.slice(1)) : Promise.reject(new Error('usage: app publish <name> <dir> [title] [--as <agent>] [--inherit] | app release <name> <release> [--as <agent>]')),
+  apps: () => apps(rest),
   revoke: () => grant(rest[0], '', true),
 };
 if (!run[cmd]) { console.log('usage: dev-env start|stop|status|reset|as <agent> write <expr> <json>|as <agent> read <expr>|as <agent> under <expr> <json>|grant <agent> <nodePath>|revoke <agent>|explain <namespace> <expr>|log <namespace> [n]'); process.exit(2); }

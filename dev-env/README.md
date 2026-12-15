@@ -48,13 +48,23 @@ all.this/dev-env/dev-env as claude under agents.claude.notes.hi '"hi"'   # signe
 all.this/dev-env/dev-env revoke claude
 ```
 
-Apps in the tree (netget `docs/AppsInTheTree.md`): the root's `netget.apps.<name>` says which release is live; the
-front serves `http://<name>.localhost:7400` from `netget-data/sites/<name>/<release>`.
+Apps in the tree (netget `docs/AppsInTheTree.md`, "Root apps, user apps, inheritance"). A user is one label under the
+root (`claude.localhost`), never an app; an app is a path. The front serves a file app's live release:
+
+| Address | What it serves |
+| --- | --- |
+| `http://localhost:7400/apps/<name>/` | the root's app (`netget.apps.<name>` of the root), from `netget-data/sites/<name>/<release>` |
+| `http://<agent>.localhost:7400/apps/<name>/` | what that agent sees: its own app (`sites/@<agent>.localhost/<name>/<release>`), else the root's app marked `inherit` |
+
+`/apps` alone (the panel's page, the registry's list) and a name the tree does not know go where they went before.
+`<name>.localhost` no longer serves an app (it is the user `<name>`).
 
 ```bash
-all.this/dev-env/dev-env app publish neurons.me ~/agent-tools/neurons-gui-welcome/dist "neurons.me"   # copy as a new release, make it live
-all.this/dev-env/dev-env apps                                   # what the tree declares, what is live, where
-all.this/dev-env/dev-env app release neurons.me <release>       # an earlier release live again (one write)
+all.this/dev-env/dev-env app publish neurons.me ~/agent-tools/neurons-gui-welcome/dist "neurons.me" --inherit   # the root's, users see it
+all.this/dev-env/dev-env app publish fulltrailer ./dist "my fork" --as claude    # claude's own, signed with claude's key
+all.this/dev-env/dev-env apps                    # the root's apps
+all.this/dev-env/dev-env apps --as grok          # what grok sees: own + inherited
+all.this/dev-env/dev-env app release neurons.me <release> [--as <agent>]        # an earlier release live again (one write)
 ```
 
 The executor key is created on first use in `creds/<agent>.executor.json` (0600). `log devowner.localhost` shows

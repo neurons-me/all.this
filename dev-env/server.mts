@@ -111,8 +111,13 @@ const { startDisposableOpenResty } = await import(pathToFileURL(path.join(NETGET
 const ng = await startDisposableOpenResty({ backendPort: PORTS.monad, luaRoot: path.join(NETGET, 'src/modules/NetGetX/OpenResty/lua') });
 const nginx = new URL(ng.origin);
 
-// ── apps from the tree (netget docs/AppsInTheTree.md): <name>.<root>:<front> serves a file app's live release ───────
-const { readAppTree, releaseFolder, sitesDir } = await import(pathToFileURL(path.join(NETGET, 'src/runtime/appTree.ts')).href);
+// ── apps from the tree (netget docs/AppsInTheTree.md, "Root apps, user apps, inheritance") ──────────────────────────
+//   <root>:<front>/apps/<name>/...           the root's own app
+//   <handle>.<root>:<front>/apps/<name>/...  what that user sees: its own app, or the root's app it inherits
+// A user is one label under the root; `<name>.<root>` is a user, never an app. `/apps` alone (the panel's page and the
+// registry's list) and a name the tree does not know keep going where they went before.
+const { readAppTree, readUserApps, releaseFolder, sitesDir } = await import(pathToFileURL(path.join(NETGET, 'src/runtime/appTree.ts')).href);
+const { resolveAppAddress } = await import(pathToFileURL(path.join(NETGET, 'src/runtime/appAddress.ts')).href);
 const { readFromMonad } = await import(pathToFileURL(path.join(NETGET, 'src/kernel/monadHttpClient.ts')).href);
 const SITES = sitesDir(P.data);
 const TYPES: Record<string, string> = {
@@ -120,16 +125,26 @@ const TYPES: Record<string, string> = {
   '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon',
   '.woff2': 'font/woff2', '.woff': 'font/woff', '.txt': 'text/plain; charset=utf-8', '.xml': 'application/xml', '.mp4': 'video/mp4', '.webm': 'video/webm',
 };
-async function appFor(host: string) {
-  const name = host.replace(/:\d+$/, '').toLowerCase().replace(new RegExp(`\\.${ROOT.replace(/\./g, '\\.')}$`), '');
-  if (!name || name === host.replace(/:\d+$/, '').toLowerCase()) return null;
-  const view = await readAppTree(ROOT, async (ns: string, p: string) => (await readFromMonad(origin, ns, p)).value);
-  return view.served.find((a: any) => a.name === name) ?? null;
+type AppHit = { app: any; rest: string; owner: string; trailingSlash: boolean } | { refused: { name: string; owner: string; reason: string } } | null;
+async function appFor(host: string, url: string): Promise<AppHit> {
+  const address = resolveAppAddress(host, url, ROOT);
+  if (!address.ok || address.address.name === null) return null;
+  const { handle, owner, name, rest } = address.address;
+  const read = async (ns: string, p: string) => (await readFromMonad(origin, ns, p)).value;
+  const rootView = await readAppTree(ROOT, read);
+  const view = handle === null
+    ? { served: rootView.served.filter((a: any) => a.source === 'root'), notServed: rootView.notServed.filter((n: any) => n.owner === ROOT) }
+    : await readUserApps(ROOT, handle, read, rootView);
+  const app = view.served.find((a: any) => a.name === name);
+  if (app) return { app, rest: rest!, owner, trailingSlash: url.split(/[?#]/)[0].endsWith('/') || rest !== '/' };
+  // the owner's intent on that name, when it is not served: say why (a user's record never falls back to anything)
+  const no = view.notServed.find((n: any) => n.name === name && n.owner === owner);
+  return no ? { refused: { name: name!, owner, reason: no.reason } } : null;
 }
-/** Serves a file inside `folder` (never outside it); a path with no file falls back to index.html (single-page apps). */
-function serveFolder(folder: string, url: string, res: http.ServerResponse) {
-  const clean = decodeURIComponent(url.split('?')[0]);
-  let file = path.resolve(folder, '.' + clean);
+/** Serves a file inside `folder` (never outside it); a path with no file falls back to index.html (single-page apps).
+ *  `rel` is already decoded and checked (appAddress.ts). */
+function serveFolder(folder: string, rel: string, res: http.ServerResponse) {
+  let file = path.resolve(folder, '.' + rel);
   if (file !== folder && !file.startsWith(folder + path.sep)) { res.writeHead(403); res.end(); return; }
   if (fs.existsSync(file) && fs.statSync(file).isDirectory()) file = path.join(file, 'index.html');
   if (!fs.existsSync(file)) file = path.join(folder, 'index.html');
@@ -142,14 +157,22 @@ const PAGE = /^\/(@vite|@fs|@id|@react-refresh|node_modules|src)\//;
 const ASSET = /\.(css|js|mjs|jsx|ts|tsx|woff2?|svg|png|jpe?g|ico|map)$/;
 const front = http.createServer(async (req, res) => {
   const url = String(req.url || '/');
-  // An app host (<name>.<root>) is answered from the tree, before anything else.
+  // An app path (<root>/apps/<name>, <handle>.<root>/apps/<name>) is answered from the tree, before anything else.
   try {
-    const app = await appFor(String(req.headers.host || ''));
-    if (app) {
-      const folder = releaseFolder(app, SITES);
-      if (folder) return serveFolder(folder, url, res);
+    const hit = await appFor(String(req.headers.host || ''), url);
+    if (hit && 'refused' in hit) {
       res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
-      res.end(app.release ? `dev-env: app ${app.name} names release ${app.release}, which is not under ${SITES}/${app.name}` : `dev-env: app ${app.name} is a ${app.entry} app (a process), not served from files here`);
+      res.end(`dev-env: app ${hit.refused.name} of ${hit.refused.owner} is not served: ${hit.refused.reason}`);
+      return;
+    }
+    if (hit) {
+      const { app, rest, owner } = hit;
+      // `/apps/x` -> `/apps/x/`, so the app's relative assets resolve under its own path
+      if (!hit.trailingSlash) { const [p, q] = url.split('?'); res.writeHead(308, { location: `${p}/${q ? `?${q}` : ''}` }); res.end(); return; }
+      const folder = releaseFolder(app, SITES);
+      if (folder) return serveFolder(folder, rest, res);
+      res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+      res.end(app.release ? `dev-env: app ${app.name} (${app.source}, seen by ${owner}) names release ${app.release}, which is not on this machine` : `dev-env: app ${app.name} is a ${app.entry} app (a process), not served from files here`);
       return;
     }
   } catch (e) {
