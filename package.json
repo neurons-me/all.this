@@ -1,27 +1,45 @@
 {
   "name": "all.this",
-  "version": "0.1.0",
-  "private": true,
-  "description": "The complete neurons.me ecosystem — all.this",
+  "version": "3.0.0",
+  "description": "The complete neurons.me ecosystem — all.this. One browser bundle with .GUI (this.gui), .me (this.me) and cleaker for pages with no build step.",
   "author": "sui Gn",
   "license": "MIT",
+  "homepage": "https://github.com/neurons-me/all.this#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/neurons-me/all.this.git"
+  },
+  "keywords": [
+    "this.me",
+    "this.gui",
+    "cleaker",
+    "neurons.me",
+    "me://",
+    "browser",
+    "umd"
+  ],
+  "main": "./dist/all.this.umd.js",
+  "module": "./dist/all.this.mjs",
+  "browser": "./dist/all.this.umd.js",
+  "unpkg": "./dist/all.this.umd.js",
+  "jsdelivr": "./dist/all.this.umd.js",
+  "style": "./dist/all.this.css",
   "exports": {
-    "./browser": {
-      "types": "./browser.ts",
-      "import": "./browser.ts"
+    ".": {
+      "import": "./dist/all.this.mjs",
+      "default": "./dist/all.this.umd.js"
     },
-    "./server": {
-      "types": "./server.ts",
-      "import": "./server.ts"
-    }
+    "./umd": "./dist/all.this.umd.js",
+    "./esm": "./dist/all.this.mjs",
+    "./style.css": "./dist/all.this.css",
+    "./package.json": "./package.json"
   },
-  "dependencies": {
-    "this.me": "workspace:*",
-    "cleaker": "workspace:*",
-    "monad.ai": "workspace:*",
-    "netget": "workspace:*",
-    "this.gui": "workspace:*"
-  },
+  "files": [
+    "dist/all.this.umd.js",
+    "dist/all.this.mjs",
+    "dist/all.this.css",
+    "dist/material-symbols-rounded.woff2"
+  ],
   "scripts": {
     "dev": "turbo run dev",
     "build": "turbo run build",
@@ -29,12 +47,27 @@
     "ci": "turbo run ci",
     "validate": "turbo run test && turbo run build",
     "lint": "turbo run lint",
-    "clean": "turbo run clean"
+    "clean": "turbo run clean",
+    "build:browser": "vite build --config vite.browser.config.mjs",
+    "test:browser": "node examples/browser-bundle/check.mjs",
+    "prepublishOnly": "npm run build:browser",
+    "typecheck:browser": "tsc -p tsconfig.browser.json"
   },
   "devDependencies": {
+    "@types/react": "18.3.28",
+    "@types/react-dom": "18.3.7",
+    "cleaker": "^4.0.2",
+    "monad.ai": "^3.0.1",
+    "netget": "^2.7.7",
+    "playwright": "1.59.1",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "this.gui": "^4.5.3",
+    "this.me": "^5.0.0",
+    "tsx": "^4.20.6",
     "turbo": "^2.0.0",
     "typescript": "^5.5.0",
-    "tsx": "^4.20.6"
+    "vite": "6.4.3"
   },
   "engines": {
     "node": ">=20.0.0"

@@ -58,6 +58,30 @@ pnpm validate   # full suite: tests + builds
 
 ---
 
+## Browser bundle
+
+One script tag for a page with no build step (GitHub Pages):
+
+```html
+<script src="https://cdn.jsdelivr.net/npm/all.this@3.0.0/dist/all.this.umd.js"></script>
+```
+
+`window.AllThis` carries `gui` (this.gui), `me` (this.me), `cleaker`, `guiRuntime`, `guiDevtools`, `guiReact`, `guiCleaker`, `React`, `ReactDOM` and `mount(spec, target, options)`: this.gui's mount with the bundle's own React. React, this.gui, this.me and cleaker are each in it once. `mount()` links `all.this.css` (the icon font) from beside the script; link it yourself to add SRI.
+
+```js
+const me = AllThis.me.default();
+me.fleet.trucks[1].fuel(100);
+me.fleet.trucks[2].fuel(200);
+me("fleet.trucks[].fuel");   // 300
+AllThis.mount({ type: "Typography", props: { children: "FullTrailer" } }, "#root");
+```
+
+`pnpm run build:browser && pnpm run test:browser` builds it and loads `examples/browser-bundle` from the packed tarball in headless Chromium.
+
+Since 3.0.0, all.this is this browser bundle. The subpath exports of 2.0.0 (`all.this/me`, `all.this/gui`, `all.this/monad`, `all.this/netget`, `all.this/cleaker` and the `./gui/*` ones) are removed; code that imported them should import `this.me`, `this.gui`, `cleaker`, `monad.ai`, `netget` directly. The bundle is built with this.gui 4.5.3, which keeps this.me and cleaker external, so each is in it once.
+
+---
+
 ## Architecture
 
 ```

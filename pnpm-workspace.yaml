@@ -2,6 +2,7 @@ packages:
   - 'me/Typescript'
   - 'modules/*/Typescript'
   - 'packages/*/Typescript'
+linkWorkspacePackages: false
 allowBuilds:
   esbuild: true
   sqlite3: true

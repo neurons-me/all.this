@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>all.this · browser bundle</title>
+  <!--
+    The page a static site (GitHub Pages) would write, with the CDN host taken out:
+    examples/browser-bundle/serve.mjs serves the packed npm tarball under /npm/all.this@<version>/,
+    the same layout as https://cdn.jsdelivr.net/npm/all.this@<version>/.
+    One script tag. all.this.css (the icon font) is linked by AllThis.mount() from beside the script.
+  -->
+  <script src="/npm/all.this@3.0.0/dist/all.this.umd.js"></script>
+</head>
+<body>
+  <div id="root"></div>
+  <noscript id="static-index"><p>all.this did not load.</p></noscript>
+  <script src="./app.js"></script>
+</body>
+</html>

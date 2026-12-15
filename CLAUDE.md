@@ -136,7 +136,7 @@ each one a `path` segment carrying real resolved context, the same
 relationship `me://` has to its own path component, just reflected in the
 one URL bar a browser tab actually has.
 
-`new ME(seed)` creates the kernel root. The `seed` (64-hex string) is the **namespace authority** — it is not the hostname. Everything cryptographic derives from it:
+`new ME(seed)` creates the kernel root. The `seed` (64-hex string) is the **namespace authority** — it is not the hostname. With no seed (`new ME()` / `new ME(null)`, .me after 4.5.0, commit `90832cb`) the kernel uses the void seed `ANONYMOUS_SEED = "this.me/anonymous:v1"`: one public constant, nothing random, nothing stored, same identity everywhere, separate tree per instance — a local tree, never an authority (anyone can derive it and sign as it). Everything cryptographic derives from it:
 
 - `identityHash = keccak256("this.me/identity:v1::" + seed)` — public fingerprint
 - Secret branches: `me.path["_"]("key")` encrypts that subtree using key material derived from `seed` + the scope secret chain
@@ -191,6 +191,8 @@ Monads register by POSTing to `/apps/report` at the netget endpoint (default `lo
 | `SEED` / `ME_SEED` | Namespace authority key — required |
 | `ME_NAMESPACE` | Canonical rootspace name (e.g. `suis-macbook-air.local`) |
 | `MONAD_NAME` | Human name of this surface instance (e.g. `macbook`) |
+| `MONAD_LISTEN_HOST` | Address the HTTP server binds (default `127.0.0.1`; the monad is reached through netget). An IP or `localhost` only |
+| `MONAD_BRIDGE_TIMEOUT_MS` / `MONAD_BRIDGE_MAX_BYTES` | Bridge forward limits (defaults 5000 ms / 1 MiB); see `handlers/bridgeForward.ts` |
 | `MONAD_PRIVATE_KEY` | Ed25519 surface identity key — if absent, **incorrectly** derived from `SEED` |
 | `ME_STATE_DIR` | Where `snapshot.json` lives (default: `me-state/`) — also the default anchor for `self.json` and persistent claim storage (below) when set |
 | `MONAD_SELF_CONFIG_PATH` | Path to `env/self.json` surface config (default: `env/self.json`, or `<ME_STATE_DIR>/self.json` when `ME_STATE_DIR` is set) |

@@ -159,7 +159,8 @@ Paths are relative to `all.this/` unless they start with `/`. Repos: `me/` (this
 **Network.** None. A full grep for fetch / http / WebSocket / XHR finds no network code. The only I/O is:
 - `DiskStore` (Node file system, `src/instance-store.ts:377-400`);
 - vector-index JSON files;
-- `localStorage` for the anonymous seed (`src/me.ts:171,185`). [V]
+- `localStorage` for the anonymous seed (`src/me.ts:171,185`). [V] **Update 2026-12-08:** removed in .me `90832cb`
+  (after 4.5.0): `new ME()` is now the void constant `ANONYMOUS_SEED`, and the kernel reads and writes no storage.
 
 The model's rule that `.me` never touches the network holds in code.
 
@@ -183,7 +184,8 @@ without verifying the chain (`src/core-snapshot.ts:73-111`) [V][R]. It detects a
 **Weak isolation of the seed inside the process.**
 - Reachable via `Symbol.for("me.seed")`.
 - Printed by Node's inspect (`src/me.ts:352,404-410`).
-- The anonymous seed sits in `localStorage` in plain form (`src/me.ts:185`).
+- The anonymous seed sits in `localStorage` in plain form (`src/me.ts:185`). *(Fixed 2026-12-08, .me `90832cb`: no
+  anonymous seed is generated or stored; `new ME()` is one public constant.)*
 
 [V]
 
@@ -524,7 +526,7 @@ it runs before the exposure check and is reachable on the public domain.)
 | # | Finding | Evidence |
 |---|---|---|
 | L1 | Hash chain is FNV-32 and not verified on load | §2.1 [V][R] |
-| L2 | Seed reachable in-process (Symbol, inspect); anonymous seed stored in plain `localStorage` | §2.1 [V] |
+| L2 | Seed reachable in-process (Symbol, inspect); anonymous seed stored in plain `localStorage` (this half fixed 2026-12-08, .me `90832cb`) | §2.1 [V] |
 | L3 | Lua crypto path is macOS-only | §2.4 [I] |
 | L4 | Monad seed defaults to the namespace string | `cli/runtime.ts:438-440` [V] |
 | L5 | The synthesis candidate filter lacks the `pending` gate that single-route selection has (synthesis is off by default) | `meshSelectMulti.ts:109-115` [R] |
