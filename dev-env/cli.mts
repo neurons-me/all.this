@@ -217,10 +217,24 @@ async function appPublish(args: string[]) {
   const o = appOwner(as);
   const src = path.resolve(dir || '');
   if (!fs.existsSync(path.join(src, 'index.html'))) throw new Error(`${src} has no index.html: publish a built folder`);
-  const hash = crypto.createHash('sha256');
-  const walk = (d: string) => { for (const f of fs.readdirSync(d).sort()) { const p = path.join(d, f); if (fs.statSync(p).isDirectory()) walk(p); else hash.update(path.relative(src, p)).update(fs.readFileSync(p)); } };
-  walk(src);
-  const release = `r${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${hash.digest('hex').slice(0, 8)}`;
+  // the release id names its content: a hash of every path and file (a release never contains a symlink: refused here,
+  // never followed by the gateway either)
+  const contentHash = (root: string) => {
+    const hash = crypto.createHash('sha256');
+    const walk = (d: string) => {
+      for (const f of fs.readdirSync(d).sort()) {
+        const p = path.join(d, f);
+        const st = fs.lstatSync(p);
+        if (st.isSymbolicLink()) throw new Error(`${p} is a symlink: a release contains real files only`);
+        if (st.isDirectory()) walk(p); else if (st.isFile()) hash.update(path.relative(root, p)).update('\0').update(fs.readFileSync(p)).update('\0');
+        else throw new Error(`${p} is not a file or a folder`);
+      }
+    };
+    walk(root);
+    return hash.digest('hex');
+  };
+  const digest = contentHash(src);
+  const release = `r${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${digest.slice(0, 8)}`;
   const current = await readApp(o.namespace, name);
   const record = {
     entry: 'static', release,
@@ -229,9 +243,24 @@ async function appPublish(args: string[]) {
   };
   const checked = checkAppRecord(name, record);
   if (!checked.ok) throw new Error(checked.detail);
+  // Published whole and read-only: copied to a staging folder (never a valid release name), made read-only, then moved
+  // into place in one rename. A release that is already here must be a real folder of its owner with the same content.
+  const { physicallyBelow } = await netgetModule('src/runtime/appTree.ts');
+  const sites = await sitesOf();
   const dest = path.join(await ownerSites(o), name, release);
-  if (!fs.existsSync(dest)) { fs.mkdirSync(path.dirname(dest), { recursive: true }); fs.cpSync(src, dest, { recursive: true }); }
-  console.log(`release ${release}: ${dest}`);
+  if (fs.existsSync(dest)) {
+    if (!physicallyBelow(sites, path.join(dest, 'index.html'))) throw new Error(`${dest} is not a real folder of ${o.namespace} (a symlink below sites)`);
+    if (contentHash(dest) !== digest) throw new Error(`${dest} exists with different content: a release is never changed in place`);
+  } else {
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    if (!physicallyBelow(sites, path.dirname(dest))) throw new Error(`${path.dirname(dest)} is not a real folder of ${o.namespace} (a symlink below sites)`);
+    const staging = path.join(path.dirname(dest), `.staging-${release}-${process.pid}`);
+    fs.cpSync(src, staging, { recursive: true });
+    const readOnly = (d: string) => { for (const f of fs.readdirSync(d)) { const p = path.join(d, f); if (fs.lstatSync(p).isDirectory()) readOnly(p); else fs.chmodSync(p, 0o444); } fs.chmodSync(d, 0o555); };
+    readOnly(staging);
+    fs.renameSync(staging, dest);
+  }
+  console.log(`release ${release}: ${dest} (read-only)`);
   await appOwnerWrite(o, `netget.apps.${escapeAppKey(name)}`, record);
   const port = new URL(o.st.front).port;
   console.log(`served at http://${o.namespace}:${port}/apps/${name}/`);

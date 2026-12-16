@@ -58,6 +58,13 @@ root (`claude.localhost`), never an app; an app is a path. The front serves a fi
 
 `/apps` alone (the panel's page, the registry's list) and a name the tree does not know go where they went before.
 `<name>.localhost` no longer serves an app (it is the user `<name>`).
+The decision and the answer are netget's own (`src/runtime/appResolve.ts`, `serveAppRequest`), the same ones the
+gateway's nginx asks for, so the dev-env serves exactly what the gateway would: a process app or a POST goes where it
+went before, a declared name that is not served is a 404 with its reason (`X-NetGet-App: refused; <reason>`), a served
+file carries `X-NetGet-App: file`. netget's `tests/app-resolve.test.ts` and `apps-by-path-openresty.test.ts` hold one
+table of cases against both.
+A release is published whole and read-only (staging folder, then one rename; files 0444, folders 0555), its id names
+its content, and a folder with a symlink is refused. To delete an old release by hand: `chmod -R u+w <folder>` first.
 
 ```bash
 all.this/dev-env/dev-env app publish neurons.me ~/agent-tools/neurons-gui-welcome/dist "neurons.me" --inherit   # the root's, users see it
