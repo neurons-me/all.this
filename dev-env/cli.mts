@@ -28,9 +28,15 @@ const HERE = path.dirname(new URL(import.meta.url).pathname);
 const ALL_THIS = path.resolve(HERE, '..');
 const NETGET = path.join(ALL_THIS, 'modules/netget/Typescript');
 const ROOT = process.env.DEV_ENV_ROOT || 'localhost';
-const BASE = path.join(os.homedir(), '.get', 'dev', ROOT);
+// The state folder: ~/.get/dev/<instance>, the root's name unless DEV_ENV_INSTANCE names another (two instances of the
+// same root, e.g. localhost with the CLI owner and localhost claimed from the browser).
+const INSTANCE = process.env.DEV_ENV_INSTANCE || ROOT;
+if (!/^[a-z0-9][a-z0-9.-]*$/.test(INSTANCE)) throw new Error(`DEV_ENV_INSTANCE: not a plain folder name: ${INSTANCE}`);
+const BASE = path.join(os.homedir(), '.get', 'dev', INSTANCE);
 // A second, separate instance (another root, other ports) for work that must not restart the shared one:
 //   DEV_ENV_ROOT=rig.localhost DEV_ENV_PORT=7410 dev-env start   -> front :7410, monad :7411, panel vite :7413
+// The same root, its gateway left with no owner, to be claimed from the browser (the install code in creds/setup-code):
+//   DEV_ENV_INSTANCE=localhost-browser DEV_ENV_GATEWAY_OWNER=browser DEV_ENV_PORT=7410 dev-env start
 const PORT0 = Number(process.env.DEV_ENV_PORT || 7400);
 const PORTS = { front: PORT0, monad: PORT0 + 1, page: PORT0 + 3 };
 const STATE = path.join(BASE, 'state.json');

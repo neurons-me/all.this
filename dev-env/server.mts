@@ -23,6 +23,11 @@ const ROOT = process.env.DEV_ENV_ROOT || 'localhost';
 const BASE = process.env.DEV_ENV_BASE!;
 const PORTS = { front: Number(process.env.DEV_ENV_FRONT_PORT), monad: Number(process.env.DEV_ENV_MONAD_PORT), page: Number(process.env.DEV_ENV_PAGE_PORT) };
 const OWNER = 'devowner';
+// Who owns the gateway: 'cli' (default) writes devowner's CLI key as owner at the first start; 'browser' leaves it with
+// no owner and issues netget's install code (creds/setup-code, 0600), so the browser claims it with its own key
+// (useLocalClaim.js: install code -> /setup/challenge -> the agent signs -> /setup/claim), as on a real machine.
+const GATEWAY_OWNER = process.env.DEV_ENV_GATEWAY_OWNER || 'cli';
+if (GATEWAY_OWNER !== 'cli' && GATEWAY_OWNER !== 'browser') throw new Error(`DEV_ENV_GATEWAY_OWNER: cli or browser, not ${GATEWAY_OWNER}`);
 const AGENTS = (process.env.DEV_ENV_AGENTS || 'claude,grok,chatgpt').split(',').map((s) => s.trim()).filter(Boolean);
 if (!BASE || !BASE.includes(`${path.sep}.get${path.sep}dev${path.sep}`)) throw new Error(`refusing: state dir is not under ~/.get/dev: ${BASE}`);
 
@@ -39,6 +44,9 @@ process.env.NETGET_MONAD_NAMESPACE = ROOT;
 process.env.NETGET_MAIN_SERVER_RECONCILE_MS = '0';
 process.env.MONAD_NETGET_DISABLED = '1';
 process.env.ME_STATE_DIR = path.join(P.monad, 'me-state');
+// the monad is netget's own, under that name (`monads start netget` on a real machine): the mounted gateway reads its
+// own monad's record by it (monadModule.mjs: NETGET_MONAD_NAME from MONAD_NAME). Browser mode only, for now.
+if (GATEWAY_OWNER === 'browser') process.env.MONAD_NAME = 'netget';
 delete process.env.NETGET_MONAD_ORIGIN;
 delete process.env.MONAD_INTERNAL_TOKEN;
 
@@ -80,9 +88,11 @@ const signerOf = async (name: string, namespace?: string) => { const c = credsOf
 const owner = await signerOf(OWNER);
 if (!fs.existsSync(P.registered)) {
   await claim(owner);
-  // the root: claimed by this installation, with the owner's key; its own identity hash (a hash belongs to one claim)
+  // the root: claimed by this installation, with the owner's key; its own identity hash (a hash belongs to one claim).
+  // Browser mode leaves it unclaimed: once a root has an owner only that owner bootstraps a gateway on it (monad
+  // gatewayAuthority ROOT_OWNER_ONLY), so the identity that claims the gateway from the browser is the root's first owner.
   const rootSigner = await signerOf(OWNER, ROOT);
-  await claim(rootSigner, { 'x-monad-internal-token': String(process.env.MONAD_INTERNAL_TOKEN || '') },
+  if (GATEWAY_OWNER === 'cli') await claim(rootSigner, { 'x-monad-internal-token': String(process.env.MONAD_INTERNAL_TOKEN || '') },
     crypto.createHash('sha256').update(`dev-env-root-claim:${ROOT}`).digest('hex'));
   for (const agent of AGENTS) {
     const s = await signerOf(agent);
@@ -95,7 +105,7 @@ if (!fs.existsSync(P.registered)) {
   const { getGatewayClaimsPath } = await import(pathToFileURL(path.join(NETGET, 'src/modules/NetGetX/Auth/GatewayClaimsManager.ts')).href);
   const claimsPath = getGatewayClaimsPath();
   fs.mkdirSync(path.dirname(claimsPath), { recursive: true });
-  fs.writeFileSync(claimsPath, JSON.stringify({
+  if (GATEWAY_OWNER === 'cli') fs.writeFileSync(claimsPath, JSON.stringify({
     gatewayId: `dev-env.${ROOT}`, owner: owner.identityHash,
     admins: { [owner.identityHash]: true }, grants: { [owner.identityHash]: ['gateway:read', 'gateway:write'] },
     pubkeys: { [owner.identityHash]: owner.publicKey }, usernames: { [owner.identityHash]: OWNER },
@@ -103,7 +113,54 @@ if (!fs.existsSync(P.registered)) {
   }, null, 2), { mode: 0o600 });
   saveSnapshot();
   fs.writeFileSync(P.registered, JSON.stringify({ root: ROOT, owner: owner.namespace, agents: AGENTS.map((a) => `${a}.${ROOT}`), at: new Date().toISOString() }, null, 2));
-  console.log('registered', ROOT, 'owner', owner.namespace, 'agents', AGENTS.join(','));
+  console.log('registered', ROOT, 'owner', owner.namespace, 'agents', AGENTS.join(','), 'gateway owner', GATEWAY_OWNER === 'cli' ? owner.namespace : 'none (claim from the browser)');
+}
+
+// Browser-owned: the gateway finds the monad that serves the root the way a real one does, from the monads that
+// reported to it (apps.json; the claim's resolveSurface). The monad's own report is off here (it would reach the
+// machine's real netget), so this process reports it, through netget's own write half (appRegistry upsertReportedApp),
+// into this instance's apps.json only, on the monad's heartbeat.
+// The first claim also checks that this monad is the installation's OWN (gatewaySetupSession verifyOwnMonadSurface:
+// the record monad's process manager keeps in ~/.monad/monads/<name>/monad.json, its pid alive and its endpoint
+// answering). Here the monad runs in this process, so this process writes that record, as `monads start` would.
+let reportTimer: ReturnType<typeof setInterval> | null = null;
+if (GATEWAY_OWNER === 'browser') {
+  const runtimeDir = path.join(P.home, '.monad', 'monads', 'netget');
+  fs.mkdirSync(runtimeDir, { recursive: true, mode: 0o700 });
+  const now = new Date().toISOString();
+  fs.writeFileSync(path.join(runtimeDir, 'monad.json'), JSON.stringify({
+    name: 'netget', identity: ROOT, namespace: ROOT, surface: 'netget', port: PORTS.monad, pid: process.pid, endpoint: origin,
+    cwd: P.monad, startedAt: now, updatedAt: now, status: 'running', runtimeDir,
+    stateDir: path.join(P.monad, 'me-state'), claimDir: path.join(P.monad, 'claims'), selfConfigPath: path.join(P.monad, 'self.json'),
+    stdoutLog: path.join(BASE, 'dev-env.log'), stderrLog: path.join(BASE, 'dev-env.log'),
+  }, null, 2), { mode: 0o600 });
+  // the same check the claim makes, read through netget's own monad.ai: say it at start, not at the claim
+  const monadAi = await import(pathToFileURL(fs.realpathSync(path.join(NETGET, 'node_modules/monad.ai/dist/src/index.js'))).href);
+  const rec = await monadAi.readMonadRecord('netget');
+  const st = rec ? await monadAi.getMonadStatus(rec) : null;
+  console.log(`own monad record: ${rec ? 'found' : 'MISSING'} at ${monadAi.getMonadsHome()}${st ? `, healthy ${st.healthy} (${st.status}${st.error ? ': ' + st.error : ''})` : ''}`);
+  const { upsertReportedApp } = await import(pathToFileURL(path.join(NETGET, 'src/runtime/appRegistry.ts')).href);
+  const report = () => upsertReportedApp({ id: 'netget', name: 'netget', url: origin, ttlMs: 45_000,
+    metadata: { namespace: ROOT, endpoint: origin, directEndpoint: origin, monadName: 'netget', dev: true } });
+  const first = report();
+  if (!first.ok) throw new Error('could not report the monad to this gateway: ' + first.error);
+  reportTimer = setInterval(report, 15_000);
+}
+
+// browser-owned and still unclaimed: a fresh install code at every start, as `netget claim` prints it (never logged)
+if (GATEWAY_OWNER === 'browser') {
+  const { getGatewayClaimsPath } = await import(pathToFileURL(path.join(NETGET, 'src/modules/NetGetX/Auth/GatewayClaimsManager.ts')).href);
+  let bound = false;
+  try { bound = Boolean(JSON.parse(fs.readFileSync(getGatewayClaimsPath(), 'utf8')).owner); } catch { /* no claims yet */ }
+  const codeFile = path.join(P.creds, 'setup-code');
+  if (bound) fs.rmSync(codeFile, { force: true });
+  else {
+    const { resolveLedgerIdentity } = await import(pathToFileURL(path.join(NETGET, 'src/kernel/ledgerIdentity.ts')).href);
+    const { createSetupSession } = await import(pathToFileURL(path.join(NETGET, 'src/modules/NetGetX/Auth/gatewaySetupSession.ts')).href);
+    const { code, expiresAt } = createSetupSession(resolveLedgerIdentity().id);
+    fs.writeFileSync(codeFile, code + '\n', { mode: 0o600 });
+    console.log(`gateway unclaimed: install code in ${codeFile} (valid until ${new Date(expiresAt).toISOString()})`);
+  }
 }
 
 // ── OpenResty: what Lua answers (/check-auth) ───────────────────────────────────────────────────────────────────────
@@ -153,6 +210,7 @@ console.log(`dev-env up: ${ROOT} at http://localhost:${PORTS.front} (monad ${ori
 let stopping = false;
 async function stop() {
   if (stopping) return; stopping = true;
+  if (reportTimer) clearInterval(reportTimer);
   saveSnapshot();
   await ng.stop().catch(() => {});
   front.close(); server.close();

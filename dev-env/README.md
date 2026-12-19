@@ -29,6 +29,29 @@ environment only). Every agent wrote its own `agent` record at registration.
 re-verifies (monad `claim/writeEvidence.ts`), "no signature kept (claim now: X)" for older or unsigned writes, which
 names only whoever holds the claim today. `explain` gives a value, what it derives from, and who signed its last write.
 
+## A second instance: the gateway claimed from the browser
+
+The shared instance writes `devowner`'s CLI key as the gateway's owner. To claim the gateway the way a real machine
+does (from the browser, with the page's own key), run a second instance of the same root in its own folder:
+
+```bash
+DEV_ENV_INSTANCE=localhost-browser DEV_ENV_GATEWAY_OWNER=browser DEV_ENV_PORT=7410 all.this/dev-env/dev-env start
+# panel: the "netget-dev-env-rig" preview (vite :7413) -> http://127.0.0.1:7410/netget/monads
+```
+
+`DEV_ENV_INSTANCE` names the folder (`~/.get/dev/localhost-browser`); `DEV_ENV_GATEWAY_OWNER=browser`:
+
+- leaves the root and the gateway unclaimed (once a root has an owner, only that owner bootstraps a gateway on it:
+  monad `ROOT_OWNER_ONLY`), and writes netget's install code to `creds/setup-code` (0600, new at every start while
+  unclaimed, valid 10 minutes);
+- names the monad `netget` and writes its record in this instance's `~/.monad/monads/netget/monad.json` (the claim
+  checks that the monad it binds is the installation's own, alive and answering);
+- reports that monad to this instance's gateway (`apps.json`) every 15 s, as the monad's own heartbeat would (that
+  report is off here because it would reach the machine's real netget).
+
+Then: sign in as `devowner` on the QR -> Monads -> install code -> "Sign the claim". The gateway anchors the browser's
+key, so the CLI's `devowner` key is not the owner on this instance (the shared one keeps the CLI anchor).
+
 ## Commands
 
 ```bash
